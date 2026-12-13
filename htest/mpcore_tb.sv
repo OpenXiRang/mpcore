@@ -1,10 +1,10 @@
 `timescale 1ns/1ps
-module micore_tb;
+module mpcore_tb;
   logic clk = 0, rst_n = 0, imem_we = 0, done_o, err_o;
   logic [5:0] imem_addr = 0;
   logic [31:0] imem_wdata = 0, result_o;
   always #5 clk <= ~clk;
-  micore_top dut (.*);
+  mpcore_top dut (.*);
 
   task automatic wr(input int a, input logic [31:0] d);
     @(negedge clk); imem_we = 1; imem_addr = a[5:0]; imem_wdata = d;
@@ -22,7 +22,7 @@ module micore_tb;
     @(negedge clk); rst_n = 1;
     for (int i = 0; i < 40; i++) begin @(posedge clk); if (done_o) break; end
     if (!done_o || err_o || result_o !== 32'd42) $finish(1);
-    $display("PASS micore: MIPS32 ADDIU/ADDU/SW/LW result=%0d verified", result_o);
+    $display("PASS mpcore: MIPS32 ADDIU/ADDU/SW/LW result=%0d verified", result_o);
     $finish(0);
   end
 endmodule

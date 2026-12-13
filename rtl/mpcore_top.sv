@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-module micore_top (
+module mpcore_top (
   input  logic        clk,
   input  logic        rst_n,
   input  logic        imem_we,
