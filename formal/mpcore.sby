@@ -1,0 +1,12 @@
+[options]
+mode bmc
+depth 12
+[engines]
+smtbmc bitwuzla
+[script]
+read -formal -sv MpCoreChisel.sv
+read -formal -sv mpcore_sva.sv
+prep -top mpcore_sva
+[files]
+../rtl/MpCoreChisel.sv
+mpcore_sva.sv
