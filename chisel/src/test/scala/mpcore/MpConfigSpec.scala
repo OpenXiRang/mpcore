@@ -2,15 +2,20 @@ package mpcore
 
 import org.scalatest.funsuite.AnyFunSuite
 import _root_.circt.stage.ChiselStage
-import mpcore.cfg.MpConfig
+import mpcore.cfg.{CoreTier, MpConfig}
 import mpcore.top.MpCoreChisel
 
 class MpConfigSpec extends AnyFunSuite {
-  test("MIPS32r6 and MIPS64r6 elaborate cleanly") {
+  test("presets and composed tiers elaborate cleanly") {
     assert(ChiselStage.emitSystemVerilog(new MpCoreChisel(MpConfig.mips32r6)).contains("module MpCoreChisel"))
     assert(ChiselStage.emitSystemVerilog(new MpCoreChisel(MpConfig.mips64r6)).contains("module MpCoreChisel"))
+    val huge = (MpConfig.WithTier(CoreTier.Huge) ++ MpConfig.WithTargetMhz(1000))(MpConfig())
+    assert(huge.tier == CoreTier.Huge && huge.l1dWays == 8 && huge.mshrs == 4 && huge.pipeCuts)
+    assert(ChiselStage.emitSystemVerilog(new MpCoreChisel(huge)).contains("module MpCoreChisel"))
   }
-  test("dual-barrier rejects invalid l1dWays") {
+  test("dual-barrier rejects illegal tier and frequency combinations") {
     assertThrows[IllegalArgumentException] { MpConfig(l1dWays = 3, mshrs = 2) }
+    assertThrows[IllegalArgumentException] { MpConfig(tier = CoreTier.Tiny, issueWidth = 2) }
+    assertThrows[IllegalArgumentException] { MpConfig(targetMhz = 400, pipeCuts = false) }
   }
 }
