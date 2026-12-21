@@ -15,7 +15,19 @@ module MpIsaPipeline(
                 io_commitValid,
   output [63:0] io_commitPc,
   output [4:0]  io_commitRd,
-  output [63:0] io_commitWdata
+  output [63:0] io_commitWdata,
+  input         io_timerIrq,
+  input  [63:0] io_trapVecIn,
+  input         io_mmuEn,
+                io_tlbWrValid,
+  input  [1:0]  io_tlbWrIdx,
+  input  [51:0] io_tlbWrVpn,
+                io_tlbWrPpn,
+  input         io_tlbWrRo,
+  output [1:0]  io_privLevel,
+  output        io_trapValid,
+  output [7:0]  io_trapCause,
+  output [63:0] io_epcOut
 );
 
   reg  [63:0] pc;
@@ -53,6 +65,27 @@ module MpIsaPipeline(
   reg  [63:0] g_29;
   reg  [63:0] g_30;
   reg  [63:0] g_31;
+  reg  [1:0]  umMode;
+  reg  [63:0] epc;
+  reg  [7:0]  cause;
+  reg  [1:0]  savedUm;
+  reg         inHandler;
+  reg         tlbV_0;
+  reg         tlbV_1;
+  reg         tlbV_2;
+  reg         tlbV_3;
+  reg  [51:0] tlbVpn_0;
+  reg  [51:0] tlbVpn_1;
+  reg  [51:0] tlbVpn_2;
+  reg  [51:0] tlbVpn_3;
+  reg  [51:0] tlbPpn_0;
+  reg  [51:0] tlbPpn_1;
+  reg  [51:0] tlbPpn_2;
+  reg  [51:0] tlbPpn_3;
+  reg         tlbRo_0;
+  reg         tlbRo_1;
+  reg         tlbRo_2;
+  reg         tlbRo_3;
   wire        _rsV_T = io_imemRdata[25:21] == 5'h0;
   reg  [63:0] casez_tmp;
   always_comb begin
@@ -195,45 +228,82 @@ module MpIsaPipeline(
     endcase
   end // always_comb
   wire [63:0] rtV = _rtV_T ? 64'h0 : casez_tmp_0;
+  wire [63:0] ui16 = {48'h0, io_imemRdata[15:0]};
   wire        active = io_runEn & booted & ~halted;
   wire        _GEN = io_imemRdata[31:26] == 6'h0;
-  wire        doHalt = _GEN & io_imemRdata[5:0] == 6'hC;
-  wire        _GEN_0 = io_imemRdata[31:26] == 6'h9 | io_imemRdata[31:26] == 6'h19;
-  wire [63:0] _GEN_1 = {{48{io_imemRdata[15]}}, io_imemRdata[15:0]};
-  wire [63:0] _wbD_T = rsV + _GEN_1;
-  wire        _GEN_2 = io_imemRdata[31:26] == 6'hD;
-  wire [63:0] _wbD_T_2 = rsV | {48'h0, io_imemRdata[15:0]};
-  wire        _GEN_3 = io_imemRdata[31:26] == 6'hF;
-  wire [63:0] _wbD_T_7 = {{32{io_imemRdata[15]}}, io_imemRdata[15:0], 16'h0};
-  wire        _GEN_4 = _GEN & (io_imemRdata[5:0] == 6'h21 | io_imemRdata[5:0] == 6'h2D);
-  wire [63:0] _wbD_T_8 = rsV + rtV;
-  wire        _GEN_5 = _GEN & (io_imemRdata[5:0] == 6'h23 | io_imemRdata[5:0] == 6'h2F);
-  wire [63:0] _wbD_T_10 = rsV - rtV;
-  wire        _GEN_6 = _GEN & io_imemRdata[5:0] == 6'h24;
-  wire [63:0] _wbD_T_12 = rsV & rtV;
-  wire        _GEN_7 = _GEN & io_imemRdata[5:0] == 6'h25;
-  wire [63:0] _wbD_T_13 = rsV | rtV;
-  wire        _GEN_8 = _GEN & io_imemRdata[5:0] == 6'h26;
-  wire [63:0] _wbD_T_14 = rsV ^ rtV;
-  wire        _GEN_9 = _GEN & io_imemRdata[5:0] == 6'h35;
-  wire        _GEN_10 = (|rtV) | _rsV_T;
-  wire        _GEN_11 = _GEN & io_imemRdata[5:0] == 6'h37;
-  wire        _GEN_12 = rtV == 64'h0 | _rsV_T;
-  wire        _GEN_13 = _GEN_4 | _GEN_5 | _GEN_6 | _GEN_7 | _GEN_8 | _GEN_9 | _GEN_11;
-  wire        _GEN_14 = _GEN_0 | _GEN_2 | _GEN_3 | _GEN_13;
-  wire        _GEN_15 = doHalt | _GEN_14;
-  wire        _GEN_16 = io_imemRdata[31:26] == 6'h37;
-  wire        _GEN_17 = (&(io_imemRdata[31:26])) | _GEN_16;
-  wire        wbEn = ~doHalt & (_GEN_14 | ~(&(io_imemRdata[31:26])) & _GEN_16);
-  wire        _GEN_18 = (&(io_imemRdata[31:26])) | ~_GEN_16;
-  wire [4:0]  _GEN_19 =
-    _GEN_0 | _GEN_2 | _GEN_3
+  wire        _GEN_0 = _GEN & io_imemRdata[5:0] == 6'hC;
+  wire        isSyscall = _GEN_0 & (|io_trapVecIn);
+  wire        _GEN_1 = io_imemRdata == 32'h42000018;
+  wire        isEret = ~_GEN_0 & _GEN_1;
+  wire        _GEN_2 = _GEN & io_imemRdata[5:0] == 6'hD;
+  wire        doHalt = _GEN_0 ? ~(|io_trapVecIn) : ~_GEN_1 & _GEN_2;
+  wire        _GEN_3 = io_imemRdata[31:26] == 6'h9 | io_imemRdata[31:26] == 6'h19;
+  wire [63:0] _GEN_4 = {{48{io_imemRdata[15]}}, io_imemRdata[15:0]};
+  wire [63:0] _wbD_T = rsV + _GEN_4;
+  wire        _GEN_5 = io_imemRdata[31:26] == 6'hD;
+  wire [63:0] _wbD_T_2 = rsV | ui16;
+  wire        _GEN_6 = io_imemRdata[31:26] == 6'hC;
+  wire [63:0] _wbD_T_3 = rsV & ui16;
+  wire        _GEN_7 = io_imemRdata[31:26] == 6'hF;
+  wire [63:0] _wbD_T_8 = {{32{io_imemRdata[15]}}, io_imemRdata[15:0], 16'h0};
+  wire        _GEN_8 = _GEN & (io_imemRdata[5:0] == 6'h21 | io_imemRdata[5:0] == 6'h2D);
+  wire [63:0] _wbD_T_9 = rsV + rtV;
+  wire        _GEN_9 = _GEN & (io_imemRdata[5:0] == 6'h23 | io_imemRdata[5:0] == 6'h2F);
+  wire [63:0] _wbD_T_11 = rsV - rtV;
+  wire        _GEN_10 = _GEN & io_imemRdata[5:0] == 6'h24;
+  wire [63:0] _wbD_T_13 = rsV & rtV;
+  wire        _GEN_11 = _GEN & io_imemRdata[5:0] == 6'h25;
+  wire [63:0] _wbD_T_14 = rsV | rtV;
+  wire        _GEN_12 = _GEN & io_imemRdata[5:0] == 6'h26;
+  wire [63:0] _wbD_T_15 = rsV ^ rtV;
+  wire        _GEN_13 = _GEN & io_imemRdata[5:0] == 6'h35;
+  wire        _GEN_14 = (|rtV) | _rsV_T;
+  wire        _GEN_15 = _GEN & io_imemRdata[5:0] == 6'h37;
+  wire        _GEN_16 = rtV == 64'h0 | _rsV_T;
+  wire        _GEN_17 = _GEN_8 | _GEN_9 | _GEN_10 | _GEN_11 | _GEN_12 | _GEN_13 | _GEN_15;
+  wire        _GEN_18 = _GEN_3 | _GEN_5 | _GEN_6 | _GEN_7 | _GEN_17;
+  wire        _GEN_19 = _GEN_0 | _GEN_1 | _GEN_2 | _GEN_18;
+  wire        dWr = ~_GEN_19 & (&(io_imemRdata[31:26]));
+  wire        _GEN_20 = io_imemRdata[31:26] == 6'h37;
+  wire        _GEN_21 = (&(io_imemRdata[31:26])) | _GEN_20;
+  wire        dVal = ~_GEN_19 & _GEN_21 & active;
+  wire [63:0] dAddr =
+    _GEN_19
+      ? 64'h0
+      : (&(io_imemRdata[31:26])) ? rsV + _GEN_4 : _GEN_20 ? rsV + _GEN_4 : 64'h0;
+  wire        _GEN_22 = _GEN_0 | _GEN_1 | _GEN_2;
+  wire        wbEn = ~_GEN_22 & (_GEN_18 | ~(&(io_imemRdata[31:26])) & _GEN_20);
+  wire        _GEN_23 = (&(io_imemRdata[31:26])) | ~_GEN_20;
+  wire [4:0]  _GEN_24 =
+    _GEN_3 | _GEN_5 | _GEN_6 | _GEN_7
       ? io_imemRdata[20:16]
-      : _GEN_13 ? io_imemRdata[15:11] : _GEN_18 ? 5'h0 : io_imemRdata[20:16];
-  wire [4:0]  wbRd = doHalt ? 5'h0 : _GEN_19;
-  wire [63:0] _GEN_20 = _GEN_18 ? 64'h0 : io_dmemRdata;
-  wire        _GEN_21 = ~booted & io_runEn;
-  wire        _GEN_22 = wbEn & (|wbRd);
+      : _GEN_17 ? io_imemRdata[15:11] : _GEN_23 ? 5'h0 : io_imemRdata[20:16];
+  wire [4:0]  wbRd = _GEN_22 ? 5'h0 : _GEN_24;
+  wire [63:0] _GEN_25 = _GEN_23 ? 64'h0 : io_dmemRdata;
+  wire        hits_0 = tlbV_0 & tlbVpn_0 == dAddr[63:12];
+  wire        hits_1 = tlbV_1 & tlbVpn_1 == dAddr[63:12];
+  wire        hits_2 = tlbV_2 & tlbVpn_2 == dAddr[63:12];
+  wire        hits_3 = tlbV_3 & tlbVpn_3 == dAddr[63:12];
+  wire        tlbHit = hits_0 | hits_1 | hits_2 | hits_3;
+  wire        _pfRo_T = io_mmuEn & dVal;
+  wire        pfUnmapped = _pfRo_T & ~tlbHit;
+  wire        pfRo =
+    _pfRo_T & tlbHit & dWr
+    & (hits_0 & tlbRo_0 | hits_1 & tlbRo_1 | hits_2 & tlbRo_2 | hits_3 & tlbRo_3);
+  wire        takeIrq =
+    active & ~doHalt & ~isEret & io_timerIrq & ~inHandler & (|io_trapVecIn);
+  wire        takeTrap =
+    active & ~doHalt & (takeIrq | isSyscall | pfUnmapped | pfRo) & (|io_trapVecIn);
+  wire [7:0]  causeW = takeIrq ? 8'h7 : pfUnmapped ? 8'h2 : {6'h0, pfRo, 1'h1};
+  wire        _GEN_26 = io_tlbWrValid & io_tlbWrIdx == 2'h0;
+  wire        _GEN_27 = io_tlbWrValid & io_tlbWrIdx == 2'h1;
+  wire        _GEN_28 = io_tlbWrValid & io_tlbWrIdx == 2'h2;
+  wire        _GEN_29 = io_tlbWrValid & (&io_tlbWrIdx);
+  wire        _GEN_30 = ~booted & io_runEn;
+  wire [63:0] _epc_T = pc + 64'h4;
+  wire        _GEN_31 = ~active | doHalt;
+  wire        _GEN_32 = wbEn & (|wbRd);
+  wire        _GEN_33 = doHalt | takeTrap | isEret;
   always @(posedge clock) begin
     if (reset) begin
       pc <= 64'h80000000;
@@ -271,1082 +341,1285 @@ module MpIsaPipeline(
       g_29 <= 64'h0;
       g_30 <= 64'h0;
       g_31 <= 64'h0;
+      umMode <= 2'h1;
+      epc <= 64'h0;
+      cause <= 8'h0;
+      savedUm <= 2'h1;
+      inHandler <= 1'h0;
+      tlbV_0 <= 1'h0;
+      tlbV_1 <= 1'h0;
+      tlbV_2 <= 1'h0;
+      tlbV_3 <= 1'h0;
+      tlbVpn_0 <= 52'h0;
+      tlbVpn_1 <= 52'h0;
+      tlbVpn_2 <= 52'h0;
+      tlbVpn_3 <= 52'h0;
+      tlbPpn_0 <= 52'h0;
+      tlbPpn_1 <= 52'h0;
+      tlbPpn_2 <= 52'h0;
+      tlbPpn_3 <= 52'h0;
+      tlbRo_0 <= 1'h0;
+      tlbRo_1 <= 1'h0;
+      tlbRo_2 <= 1'h0;
+      tlbRo_3 <= 1'h0;
     end
     else begin
-      if (~active | doHalt) begin
-        if (_GEN_21)
+      if (_GEN_31) begin
+        if (_GEN_30)
           pc <= io_resetVec;
       end
       else
         pc <=
-          doHalt | _GEN_0 | _GEN_2 | _GEN_3 | _GEN_4 | _GEN_5 | _GEN_6 | _GEN_7 | _GEN_8
-          | _GEN_9 | _GEN_11 | _GEN_17 | io_imemRdata[31:26] != 6'h32
-            ? pc + 64'h4
-            : pc + {{36{io_imemRdata[25]}}, io_imemRdata[25:0], 2'h0};
-      booted <= _GEN_21 | booted;
+          takeTrap
+            ? io_trapVecIn
+            : isEret
+                ? epc
+                : _GEN_0 | _GEN_1 | _GEN_2 | _GEN_3 | _GEN_5 | _GEN_6 | _GEN_7 | _GEN_8
+                  | _GEN_9 | _GEN_10 | _GEN_11 | _GEN_12 | _GEN_13 | _GEN_15 | _GEN_21
+                  | io_imemRdata[31:26] != 6'h32
+                    ? _epc_T
+                    : pc + {{36{io_imemRdata[25]}}, io_imemRdata[25:0], 2'h0};
+      booted <= _GEN_30 | booted;
       halted <= active & doHalt | halted;
-      if (~active | doHalt | ~(_GEN_22 & ~(|wbRd))) begin
+      if (~active | _GEN_33 | ~(_GEN_32 & ~(|wbRd))) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_0 <= 64'h0;
+      else if (_GEN_3)
         g_0 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_0 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_0 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_0 <= _wbD_T_3;
+      else if (_GEN_7)
         g_0 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_0 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_0 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_0 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_0 <= _wbD_T_11;
+      else if (_GEN_10)
         g_0 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_0 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_0 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_0 <= 64'h0;
         else
           g_0 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_0 <= 64'h0;
         else
           g_0 <= casez_tmp;
       end
       else
-        g_0 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h1)) begin
+        g_0 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h1)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_1 <= 64'h0;
+      else if (_GEN_3)
         g_1 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_1 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_1 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_1 <= _wbD_T_3;
+      else if (_GEN_7)
         g_1 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_1 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_1 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_1 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_1 <= _wbD_T_11;
+      else if (_GEN_10)
         g_1 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_1 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_1 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_1 <= 64'h0;
         else
           g_1 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_1 <= 64'h0;
         else
           g_1 <= casez_tmp;
       end
       else
-        g_1 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h2)) begin
+        g_1 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h2)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_2 <= 64'h0;
+      else if (_GEN_3)
         g_2 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_2 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_2 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_2 <= _wbD_T_3;
+      else if (_GEN_7)
         g_2 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_2 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_2 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_2 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_2 <= _wbD_T_11;
+      else if (_GEN_10)
         g_2 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_2 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_2 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_2 <= 64'h0;
         else
           g_2 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_2 <= 64'h0;
         else
           g_2 <= casez_tmp;
       end
       else
-        g_2 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h3)) begin
+        g_2 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h3)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_3 <= 64'h0;
+      else if (_GEN_3)
         g_3 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_3 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_3 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_3 <= _wbD_T_3;
+      else if (_GEN_7)
         g_3 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_3 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_3 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_3 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_3 <= _wbD_T_11;
+      else if (_GEN_10)
         g_3 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_3 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_3 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_3 <= 64'h0;
         else
           g_3 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_3 <= 64'h0;
         else
           g_3 <= casez_tmp;
       end
       else
-        g_3 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h4)) begin
+        g_3 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h4)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_4 <= 64'h0;
+      else if (_GEN_3)
         g_4 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_4 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_4 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_4 <= _wbD_T_3;
+      else if (_GEN_7)
         g_4 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_4 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_4 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_4 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_4 <= _wbD_T_11;
+      else if (_GEN_10)
         g_4 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_4 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_4 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_4 <= 64'h0;
         else
           g_4 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_4 <= 64'h0;
         else
           g_4 <= casez_tmp;
       end
       else
-        g_4 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h5)) begin
+        g_4 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h5)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_5 <= 64'h0;
+      else if (_GEN_3)
         g_5 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_5 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_5 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_5 <= _wbD_T_3;
+      else if (_GEN_7)
         g_5 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_5 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_5 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_5 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_5 <= _wbD_T_11;
+      else if (_GEN_10)
         g_5 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_5 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_5 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_5 <= 64'h0;
         else
           g_5 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_5 <= 64'h0;
         else
           g_5 <= casez_tmp;
       end
       else
-        g_5 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h6)) begin
+        g_5 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h6)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_6 <= 64'h0;
+      else if (_GEN_3)
         g_6 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_6 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_6 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_6 <= _wbD_T_3;
+      else if (_GEN_7)
         g_6 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_6 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_6 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_6 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_6 <= _wbD_T_11;
+      else if (_GEN_10)
         g_6 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_6 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_6 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_6 <= 64'h0;
         else
           g_6 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_6 <= 64'h0;
         else
           g_6 <= casez_tmp;
       end
       else
-        g_6 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h7)) begin
+        g_6 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h7)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_7 <= 64'h0;
+      else if (_GEN_3)
         g_7 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_7 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_7 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_7 <= _wbD_T_3;
+      else if (_GEN_7)
         g_7 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_7 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_7 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_7 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_7 <= _wbD_T_11;
+      else if (_GEN_10)
         g_7 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_7 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_7 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_7 <= 64'h0;
         else
           g_7 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_7 <= 64'h0;
         else
           g_7 <= casez_tmp;
       end
       else
-        g_7 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h8)) begin
+        g_7 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h8)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_8 <= 64'h0;
+      else if (_GEN_3)
         g_8 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_8 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_8 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_8 <= _wbD_T_3;
+      else if (_GEN_7)
         g_8 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_8 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_8 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_8 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_8 <= _wbD_T_11;
+      else if (_GEN_10)
         g_8 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_8 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_8 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_8 <= 64'h0;
         else
           g_8 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_8 <= 64'h0;
         else
           g_8 <= casez_tmp;
       end
       else
-        g_8 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h9)) begin
+        g_8 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h9)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_9 <= 64'h0;
+      else if (_GEN_3)
         g_9 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_9 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_9 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_9 <= _wbD_T_3;
+      else if (_GEN_7)
         g_9 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_9 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_9 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_9 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_9 <= _wbD_T_11;
+      else if (_GEN_10)
         g_9 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_9 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_9 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_9 <= 64'h0;
         else
           g_9 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_9 <= 64'h0;
         else
           g_9 <= casez_tmp;
       end
       else
-        g_9 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'hA)) begin
+        g_9 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'hA)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_10 <= 64'h0;
+      else if (_GEN_3)
         g_10 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_10 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_10 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_10 <= _wbD_T_3;
+      else if (_GEN_7)
         g_10 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_10 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_10 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_10 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_10 <= _wbD_T_11;
+      else if (_GEN_10)
         g_10 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_10 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_10 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_10 <= 64'h0;
         else
           g_10 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_10 <= 64'h0;
         else
           g_10 <= casez_tmp;
       end
       else
-        g_10 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'hB)) begin
+        g_10 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'hB)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_11 <= 64'h0;
+      else if (_GEN_3)
         g_11 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_11 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_11 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_11 <= _wbD_T_3;
+      else if (_GEN_7)
         g_11 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_11 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_11 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_11 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_11 <= _wbD_T_11;
+      else if (_GEN_10)
         g_11 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_11 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_11 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_11 <= 64'h0;
         else
           g_11 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_11 <= 64'h0;
         else
           g_11 <= casez_tmp;
       end
       else
-        g_11 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'hC)) begin
+        g_11 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'hC)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_12 <= 64'h0;
+      else if (_GEN_3)
         g_12 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_12 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_12 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_12 <= _wbD_T_3;
+      else if (_GEN_7)
         g_12 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_12 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_12 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_12 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_12 <= _wbD_T_11;
+      else if (_GEN_10)
         g_12 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_12 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_12 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_12 <= 64'h0;
         else
           g_12 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_12 <= 64'h0;
         else
           g_12 <= casez_tmp;
       end
       else
-        g_12 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'hD)) begin
+        g_12 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'hD)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_13 <= 64'h0;
+      else if (_GEN_3)
         g_13 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_13 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_13 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_13 <= _wbD_T_3;
+      else if (_GEN_7)
         g_13 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_13 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_13 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_13 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_13 <= _wbD_T_11;
+      else if (_GEN_10)
         g_13 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_13 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_13 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_13 <= 64'h0;
         else
           g_13 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_13 <= 64'h0;
         else
           g_13 <= casez_tmp;
       end
       else
-        g_13 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'hE)) begin
+        g_13 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'hE)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_14 <= 64'h0;
+      else if (_GEN_3)
         g_14 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_14 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_14 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_14 <= _wbD_T_3;
+      else if (_GEN_7)
         g_14 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_14 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_14 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_14 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_14 <= _wbD_T_11;
+      else if (_GEN_10)
         g_14 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_14 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_14 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_14 <= 64'h0;
         else
           g_14 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_14 <= 64'h0;
         else
           g_14 <= casez_tmp;
       end
       else
-        g_14 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'hF)) begin
+        g_14 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'hF)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_15 <= 64'h0;
+      else if (_GEN_3)
         g_15 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_15 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_15 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_15 <= _wbD_T_3;
+      else if (_GEN_7)
         g_15 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_15 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_15 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_15 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_15 <= _wbD_T_11;
+      else if (_GEN_10)
         g_15 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_15 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_15 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_15 <= 64'h0;
         else
           g_15 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_15 <= 64'h0;
         else
           g_15 <= casez_tmp;
       end
       else
-        g_15 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h10)) begin
+        g_15 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h10)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_16 <= 64'h0;
+      else if (_GEN_3)
         g_16 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_16 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_16 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_16 <= _wbD_T_3;
+      else if (_GEN_7)
         g_16 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_16 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_16 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_16 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_16 <= _wbD_T_11;
+      else if (_GEN_10)
         g_16 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_16 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_16 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_16 <= 64'h0;
         else
           g_16 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_16 <= 64'h0;
         else
           g_16 <= casez_tmp;
       end
       else
-        g_16 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h11)) begin
+        g_16 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h11)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_17 <= 64'h0;
+      else if (_GEN_3)
         g_17 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_17 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_17 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_17 <= _wbD_T_3;
+      else if (_GEN_7)
         g_17 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_17 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_17 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_17 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_17 <= _wbD_T_11;
+      else if (_GEN_10)
         g_17 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_17 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_17 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_17 <= 64'h0;
         else
           g_17 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_17 <= 64'h0;
         else
           g_17 <= casez_tmp;
       end
       else
-        g_17 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h12)) begin
+        g_17 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h12)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_18 <= 64'h0;
+      else if (_GEN_3)
         g_18 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_18 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_18 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_18 <= _wbD_T_3;
+      else if (_GEN_7)
         g_18 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_18 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_18 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_18 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_18 <= _wbD_T_11;
+      else if (_GEN_10)
         g_18 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_18 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_18 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_18 <= 64'h0;
         else
           g_18 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_18 <= 64'h0;
         else
           g_18 <= casez_tmp;
       end
       else
-        g_18 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h13)) begin
+        g_18 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h13)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_19 <= 64'h0;
+      else if (_GEN_3)
         g_19 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_19 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_19 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_19 <= _wbD_T_3;
+      else if (_GEN_7)
         g_19 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_19 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_19 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_19 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_19 <= _wbD_T_11;
+      else if (_GEN_10)
         g_19 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_19 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_19 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_19 <= 64'h0;
         else
           g_19 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_19 <= 64'h0;
         else
           g_19 <= casez_tmp;
       end
       else
-        g_19 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h14)) begin
+        g_19 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h14)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_20 <= 64'h0;
+      else if (_GEN_3)
         g_20 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_20 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_20 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_20 <= _wbD_T_3;
+      else if (_GEN_7)
         g_20 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_20 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_20 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_20 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_20 <= _wbD_T_11;
+      else if (_GEN_10)
         g_20 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_20 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_20 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_20 <= 64'h0;
         else
           g_20 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_20 <= 64'h0;
         else
           g_20 <= casez_tmp;
       end
       else
-        g_20 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h15)) begin
+        g_20 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h15)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_21 <= 64'h0;
+      else if (_GEN_3)
         g_21 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_21 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_21 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_21 <= _wbD_T_3;
+      else if (_GEN_7)
         g_21 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_21 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_21 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_21 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_21 <= _wbD_T_11;
+      else if (_GEN_10)
         g_21 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_21 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_21 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_21 <= 64'h0;
         else
           g_21 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_21 <= 64'h0;
         else
           g_21 <= casez_tmp;
       end
       else
-        g_21 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h16)) begin
+        g_21 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h16)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_22 <= 64'h0;
+      else if (_GEN_3)
         g_22 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_22 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_22 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_22 <= _wbD_T_3;
+      else if (_GEN_7)
         g_22 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_22 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_22 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_22 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_22 <= _wbD_T_11;
+      else if (_GEN_10)
         g_22 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_22 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_22 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_22 <= 64'h0;
         else
           g_22 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_22 <= 64'h0;
         else
           g_22 <= casez_tmp;
       end
       else
-        g_22 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h17)) begin
+        g_22 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h17)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_23 <= 64'h0;
+      else if (_GEN_3)
         g_23 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_23 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_23 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_23 <= _wbD_T_3;
+      else if (_GEN_7)
         g_23 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_23 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_23 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_23 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_23 <= _wbD_T_11;
+      else if (_GEN_10)
         g_23 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_23 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_23 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_23 <= 64'h0;
         else
           g_23 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_23 <= 64'h0;
         else
           g_23 <= casez_tmp;
       end
       else
-        g_23 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h18)) begin
+        g_23 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h18)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_24 <= 64'h0;
+      else if (_GEN_3)
         g_24 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_24 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_24 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_24 <= _wbD_T_3;
+      else if (_GEN_7)
         g_24 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_24 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_24 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_24 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_24 <= _wbD_T_11;
+      else if (_GEN_10)
         g_24 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_24 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_24 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_24 <= 64'h0;
         else
           g_24 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_24 <= 64'h0;
         else
           g_24 <= casez_tmp;
       end
       else
-        g_24 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h19)) begin
+        g_24 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h19)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_25 <= 64'h0;
+      else if (_GEN_3)
         g_25 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_25 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_25 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_25 <= _wbD_T_3;
+      else if (_GEN_7)
         g_25 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_25 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_25 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_25 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_25 <= _wbD_T_11;
+      else if (_GEN_10)
         g_25 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_25 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_25 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_25 <= 64'h0;
         else
           g_25 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_25 <= 64'h0;
         else
           g_25 <= casez_tmp;
       end
       else
-        g_25 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h1A)) begin
+        g_25 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h1A)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_26 <= 64'h0;
+      else if (_GEN_3)
         g_26 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_26 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_26 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_26 <= _wbD_T_3;
+      else if (_GEN_7)
         g_26 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_26 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_26 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_26 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_26 <= _wbD_T_11;
+      else if (_GEN_10)
         g_26 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_26 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_26 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_26 <= 64'h0;
         else
           g_26 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_26 <= 64'h0;
         else
           g_26 <= casez_tmp;
       end
       else
-        g_26 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h1B)) begin
+        g_26 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h1B)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_27 <= 64'h0;
+      else if (_GEN_3)
         g_27 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_27 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_27 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_27 <= _wbD_T_3;
+      else if (_GEN_7)
         g_27 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_27 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_27 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_27 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_27 <= _wbD_T_11;
+      else if (_GEN_10)
         g_27 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_27 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_27 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_27 <= 64'h0;
         else
           g_27 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_27 <= 64'h0;
         else
           g_27 <= casez_tmp;
       end
       else
-        g_27 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h1C)) begin
+        g_27 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h1C)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_28 <= 64'h0;
+      else if (_GEN_3)
         g_28 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_28 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_28 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_28 <= _wbD_T_3;
+      else if (_GEN_7)
         g_28 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_28 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_28 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_28 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_28 <= _wbD_T_11;
+      else if (_GEN_10)
         g_28 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_28 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_28 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_28 <= 64'h0;
         else
           g_28 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_28 <= 64'h0;
         else
           g_28 <= casez_tmp;
       end
       else
-        g_28 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h1D)) begin
+        g_28 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h1D)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_29 <= 64'h0;
+      else if (_GEN_3)
         g_29 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_29 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_29 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_29 <= _wbD_T_3;
+      else if (_GEN_7)
         g_29 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_29 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_29 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_29 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_29 <= _wbD_T_11;
+      else if (_GEN_10)
         g_29 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_29 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_29 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_29 <= 64'h0;
         else
           g_29 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_29 <= 64'h0;
         else
           g_29 <= casez_tmp;
       end
       else
-        g_29 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & wbRd == 5'h1E)) begin
+        g_29 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & wbRd == 5'h1E)) begin
       end
-      else if (_GEN_0)
+      else if (_GEN_22)
+        g_30 <= 64'h0;
+      else if (_GEN_3)
         g_30 <= _wbD_T;
-      else if (_GEN_2)
+      else if (_GEN_5)
         g_30 <= _wbD_T_2;
-      else if (_GEN_3)
-        g_30 <= _wbD_T_7;
-      else if (_GEN_4)
+      else if (_GEN_6)
+        g_30 <= _wbD_T_3;
+      else if (_GEN_7)
         g_30 <= _wbD_T_8;
-      else if (_GEN_5)
-        g_30 <= _wbD_T_10;
-      else if (_GEN_6)
-        g_30 <= _wbD_T_12;
-      else if (_GEN_7)
+      else if (_GEN_8)
+        g_30 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_30 <= _wbD_T_11;
+      else if (_GEN_10)
         g_30 <= _wbD_T_13;
-      else if (_GEN_8)
+      else if (_GEN_11)
         g_30 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_30 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_30 <= 64'h0;
         else
           g_30 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_30 <= 64'h0;
         else
           g_30 <= casez_tmp;
       end
       else
-        g_30 <= _GEN_20;
-      if (~active | doHalt | ~(_GEN_22 & (&wbRd))) begin
+        g_30 <= _GEN_25;
+      if (~active | _GEN_33 | ~(_GEN_32 & (&wbRd))) begin
       end
-      else if (_GEN_0)
-        g_31 <= _wbD_T;
-      else if (_GEN_2)
-        g_31 <= _wbD_T_2;
+      else if (_GEN_22)
+        g_31 <= 64'h0;
       else if (_GEN_3)
-        g_31 <= _wbD_T_7;
-      else if (_GEN_4)
-        g_31 <= _wbD_T_8;
+        g_31 <= _wbD_T;
       else if (_GEN_5)
-        g_31 <= _wbD_T_10;
+        g_31 <= _wbD_T_2;
       else if (_GEN_6)
-        g_31 <= _wbD_T_12;
+        g_31 <= _wbD_T_3;
       else if (_GEN_7)
-        g_31 <= _wbD_T_13;
+        g_31 <= _wbD_T_8;
       else if (_GEN_8)
+        g_31 <= _wbD_T_9;
+      else if (_GEN_9)
+        g_31 <= _wbD_T_11;
+      else if (_GEN_10)
+        g_31 <= _wbD_T_13;
+      else if (_GEN_11)
         g_31 <= _wbD_T_14;
-      else if (_GEN_9) begin
-        if (_GEN_10)
+      else if (_GEN_12)
+        g_31 <= _wbD_T_15;
+      else if (_GEN_13) begin
+        if (_GEN_14)
           g_31 <= 64'h0;
         else
           g_31 <= casez_tmp;
       end
-      else if (_GEN_11) begin
-        if (_GEN_12)
+      else if (_GEN_15) begin
+        if (_GEN_16)
           g_31 <= 64'h0;
         else
           g_31 <= casez_tmp;
       end
       else
-        g_31 <= _GEN_20;
+        g_31 <= _GEN_25;
+      if (_GEN_31) begin
+      end
+      else if (takeTrap)
+        umMode <= 2'h0;
+      else if (isEret)
+        umMode <= savedUm;
+      if (~active | doHalt | ~takeTrap) begin
+      end
+      else begin
+        epc <= isSyscall ? _epc_T : pc;
+        cause <= causeW;
+        savedUm <= umMode;
+      end
+      if (_GEN_31) begin
+      end
+      else
+        inHandler <= takeTrap | ~isEret & inHandler;
+      tlbV_0 <= _GEN_26 | tlbV_0;
+      tlbV_1 <= _GEN_27 | tlbV_1;
+      tlbV_2 <= _GEN_28 | tlbV_2;
+      tlbV_3 <= _GEN_29 | tlbV_3;
+      if (_GEN_26) begin
+        tlbVpn_0 <= io_tlbWrVpn;
+        tlbPpn_0 <= io_tlbWrPpn;
+        tlbRo_0 <= io_tlbWrRo;
+      end
+      if (_GEN_27) begin
+        tlbVpn_1 <= io_tlbWrVpn;
+        tlbPpn_1 <= io_tlbWrPpn;
+        tlbRo_1 <= io_tlbWrRo;
+      end
+      if (_GEN_28) begin
+        tlbVpn_2 <= io_tlbWrVpn;
+        tlbPpn_2 <= io_tlbWrPpn;
+        tlbRo_2 <= io_tlbWrRo;
+      end
+      if (_GEN_29) begin
+        tlbVpn_3 <= io_tlbWrVpn;
+        tlbPpn_3 <= io_tlbWrPpn;
+        tlbRo_3 <= io_tlbWrRo;
+      end
     end
   end // always @(posedge)
   assign io_imemAddr = pc;
-  assign io_dmemValid = ~_GEN_15 & _GEN_17 & active;
-  assign io_dmemWrite = ~_GEN_15 & (&(io_imemRdata[31:26]));
+  assign io_dmemValid = dVal & ~pfUnmapped & ~pfRo;
+  assign io_dmemWrite = dWr & ~pfUnmapped & ~pfRo;
   assign io_dmemAddr =
-    _GEN_15
-      ? 64'h0
-      : (&(io_imemRdata[31:26])) ? rsV + _GEN_1 : _GEN_16 ? rsV + _GEN_1 : 64'h0;
+    io_mmuEn
+      ? {(hits_0 ? tlbPpn_0 : 52'h0) | (hits_1 ? tlbPpn_1 : 52'h0)
+           | (hits_2 ? tlbPpn_2 : 52'h0) | (hits_3 ? tlbPpn_3 : 52'h0),
+         dAddr[11:0]}
+      : dAddr;
   assign io_dmemWdata =
-    _GEN_15 | ~(&(io_imemRdata[31:26])) | _rtV_T ? 64'h0 : casez_tmp_0;
+    _GEN_19 | ~(&(io_imemRdata[31:26])) | _rtV_T ? 64'h0 : casez_tmp_0;
   assign io_halted = halted;
-  assign io_commitValid = active & ~doHalt;
+  assign io_commitValid = active & ~doHalt & ~takeTrap;
   assign io_commitPc = pc;
-  assign io_commitRd = ~wbEn | doHalt ? 5'h0 : _GEN_19;
+  assign io_commitRd = ~(wbEn & ~takeTrap) | _GEN_22 ? 5'h0 : _GEN_24;
   assign io_commitWdata =
-    ~(wbEn & (|wbRd)) | doHalt
+    ~(wbEn & (|wbRd) & ~takeTrap) | _GEN_22
       ? 64'h0
-      : _GEN_0
+      : _GEN_3
           ? _wbD_T
-          : _GEN_2
+          : _GEN_5
               ? _wbD_T_2
-              : _GEN_3
-                  ? _wbD_T_7
-                  : _GEN_4
+              : _GEN_6
+                  ? _wbD_T_3
+                  : _GEN_7
                       ? _wbD_T_8
-                      : _GEN_5
-                          ? _wbD_T_10
-                          : _GEN_6
-                              ? _wbD_T_12
-                              : _GEN_7
+                      : _GEN_8
+                          ? _wbD_T_9
+                          : _GEN_9
+                              ? _wbD_T_11
+                              : _GEN_10
                                   ? _wbD_T_13
-                                  : _GEN_8
+                                  : _GEN_11
                                       ? _wbD_T_14
-                                      : _GEN_9
-                                          ? (_GEN_10 ? 64'h0 : casez_tmp)
-                                          : _GEN_11
-                                              ? (_GEN_12 ? 64'h0 : casez_tmp)
-                                              : _GEN_20;
+                                      : _GEN_12
+                                          ? _wbD_T_15
+                                          : _GEN_13
+                                              ? (_GEN_14 ? 64'h0 : casez_tmp)
+                                              : _GEN_15
+                                                  ? (_GEN_16 ? 64'h0 : casez_tmp)
+                                                  : _GEN_25;
+  assign io_privLevel = umMode;
+  assign io_trapValid = takeTrap;
+  assign io_trapCause = takeTrap ? causeW : cause;
+  assign io_epcOut = epc;
 endmodule
 
