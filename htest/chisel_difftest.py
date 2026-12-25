@@ -114,7 +114,7 @@ def main() -> int:
         (t/"q.bin").write_bytes(b"".join(struct.pack("<I", w) for w in QEMU_PROG))
         (t/"tb.cpp").write_text(TB)
         env = os.environ.copy()
-        env["PATH"] = f"/home/heke/tools/oss-cad-suite/bin:{env['PATH']}"
+        env["PATH"] = f"{Path.home() / 'tools/oss-cad-suite/bin'}:{env['PATH']}" if (Path.home() / "tools/oss-cad-suite/bin").is_dir() else env['PATH']
         subprocess.run(["verilator", "--cc", "--exe", "--build", "-j", "4", "-Wno-fatal",
                         "--Mdir", str(t/"obj"), str(RTL), str(t/"tb.cpp"), "-o", "sim"],
                        env=env, check=True, stdout=subprocess.DEVNULL)
