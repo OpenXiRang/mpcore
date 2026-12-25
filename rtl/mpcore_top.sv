@@ -43,14 +43,14 @@ module mpcore_top (
         pc <= pc + 6'd1;
       end else if (op == 6'h2B) begin
         // SW rt, off(rs)
-        logic [31:0] ea; ea = gpr[rs] + {{16{ir[15]}}, ir[15:0]};
-        dmem[ea[7:2]] <= gpr[rt];
+        logic [5:0] widx; widx = gpr[rs][7:2] + ir[7:2];
+        dmem[widx] <= gpr[rt];
         pc <= pc + 6'd1;
       end else if (op == 6'h23) begin
         // LW rt, off(rs)
-        logic [31:0] ea; ea = gpr[rs] + {{16{ir[15]}}, ir[15:0]};
-        if (rt != 0) gpr[rt] <= dmem[ea[7:2]];
-        result_o <= dmem[ea[7:2]];
+        logic [5:0] widx; widx = gpr[rs][7:2] + ir[7:2];
+        if (rt != 0) gpr[rt] <= dmem[widx];
+        result_o <= dmem[widx];
         pc <= pc + 6'd1;
       end else if (op == 6'h00 && funct == 6'h0C) begin
         // SYSCALL

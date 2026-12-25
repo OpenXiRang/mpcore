@@ -51,6 +51,8 @@ object GenMpCore extends App {
     new MpCoreChisel(MpConfig.mips64r6),
     firtoolOpts = Array("-disable-all-randomization", "-strip-debug-info", "--lowering-options=disallowLocalVariables,disallowPackedArrays", "-disable-layers=Verification")
   )
-  val clean = sv.linesIterator.filterNot(_.contains("layers-")).mkString("\n") + "\n"
+  val clean = "/* verilator lint_off DECLFILENAME */\n/* verilator lint_off UNUSEDSIGNAL */\n" +
+    sv.linesIterator.filterNot(_.contains("layers-")).mkString("\n") +
+    "\n/* verilator lint_on UNUSEDSIGNAL */\n/* verilator lint_on DECLFILENAME */\n"
   Files.writeString(Paths.get(outDir, "MpCoreChisel.sv"), clean)
 }
